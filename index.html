@@ -1007,28 +1007,21 @@
                 handleHardwareBackNavigation();
             }, false);
         }
-        // === GESER (SWIPE) KIRI/KANAN UNTUK PINDAH TAB DASHBOARD ===
-(function initDashboardSwipeTabs() {
-    // Sesuaikan urutan tab di dashboard sesuai nama tab pada switchTab(...) Anda
-    const DASHBOARD_TABS = ['dashboard', 'transactions', 'cfmonthly', 'debts'];
+        // === GESER (SWIPE) KIRI/KANAN HANYA DI DASHBOARD ===
+(function initDashboardOnlySwipe() {
+    // Urutan tab yang bisa diakses lewat geser saat berada di dashboard
+    const DASHBOARD_SWIPE_TABS = ['dashboard', 'transactions', 'cfmonthly', 'debts'];
 
     let startX = 0;
     let startY = 0;
     let isTrackingSwipe = false;
 
-    function getCurrentDashboardTab() {
-        if (typeof currentActiveTab === 'string' && DASHBOARD_TABS.includes(currentActiveTab)) {
-            return currentActiveTab;
+    function isCurrentlyOnDashboard() {
+        if (typeof currentActiveTab === 'string') {
+            return currentActiveTab === 'dashboard';
         }
-        const visibleTab = DASHBOARD_TABS.find((tab) => {
-            const el = document.getElementById('view-' + tab);
-            return el && !el.classList.contains('hidden');
-        });
-        return visibleTab || DASHBOARD_TABS[0];
-    }
-
-    function isDashboardActive() {
-        return DASHBOARD_TABS.includes(getCurrentDashboardTab());
+        const dashView = document.getElementById('view-dashboard');
+        return Boolean(dashView && !dashView.classList.contains('hidden'));
     }
 
     function shouldIgnoreSwipeTarget(target) {
@@ -1038,15 +1031,15 @@
         );
     }
 
-    function navigateDashboardByOffset(offset) {
-        const current = getCurrentDashboardTab();
-        const idx = DASHBOARD_TABS.indexOf(current);
-        if (idx === -1) return;
+    function moveFromDashboard(offset) {
+        if (!isCurrentlyOnDashboard()) return;
+        const startIdx = DASHBOARD_SWIPE_TABS.indexOf('dashboard');
+        if (startIdx === -1) return;
 
-        const nextIdx = idx + offset;
-        if (nextIdx < 0 || nextIdx >= DASHBOARD_TABS.length) return;
+        const targetIdx = startIdx + offset;
+        if (targetIdx < 0 || targetIdx >= DASHBOARD_SWIPE_TABS.length) return;
 
-        const nextTab = DASHBOARD_TABS[nextIdx];
+        const nextTab = DASHBOARD_SWIPE_TABS[targetIdx];
         if (typeof switchTab === 'function') {
             switchTab(nextTab);
         }
@@ -1054,8 +1047,8 @@
 
     document.addEventListener('touchstart', (e) => {
         if (!e.touches || e.touches.length !== 1) return;
+        if (!isCurrentlyOnDashboard()) return;
         if (typeof isOverlayOpen === 'function' && isOverlayOpen()) return;
-        if (!isDashboardActive()) return;
         if (shouldIgnoreSwipeTarget(e.target)) return;
 
         startX = e.touches[0].clientX;
@@ -1067,6 +1060,7 @@
         if (!isTrackingSwipe) return;
         isTrackingSwipe = false;
 
+        if (!isCurrentlyOnDashboard()) return;
         if (!e.changedTouches || e.changedTouches.length === 0) return;
         if (typeof isOverlayOpen === 'function' && isOverlayOpen()) return;
 
@@ -1083,11 +1077,11 @@
         if (!isHorizontalSwipe) return;
 
         if (deltaX < 0) {
-            // Geser jari ke kiri -> tab berikutnya
-            navigateDashboardByOffset(1);
+            // Geser ke kiri saat di dashboard -> pindah ke tab berikutnya
+            moveFromDashboard(1);
         } else {
-            // Geser jari ke kanan -> tab sebelumnya
-            navigateDashboardByOffset(-1);
+            // Geser ke kanan saat di dashboard -> pindah ke tab sebelumnya
+            moveFromDashboard(-1);
         }
     }, { passive: true });
 })();
