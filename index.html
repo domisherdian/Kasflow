@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-title" content="KasFlow">
     <link rel="manifest" href="./manifest.json">
     <link rel="apple-touch-icon" href="./logo.png">
-<link rel="icon" type="image/png" href="./logo.png">
+    <link rel="icon" type="image/png" href="./logo.png">
     <title>KasFlow — Keuangan & Tagihan Pribadi</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
@@ -650,6 +650,8 @@
 
         let appState = loadState();
         let activeCameraStream = null;
+        let currentActiveTab = 'dashboard';
+        let lastBackPressTime = 0;
 
         function loadState() {
             try {
@@ -846,12 +848,128 @@
             return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
 
+        // --- MANAJEMEN RIWAYAT NAVIGASI & TOMBOL BACK HP ---
+        function pushNavHistory(viewKey) {
+            try {
+                if (!window.history.state || window.history.state.kasflowView !== viewKey) {
+                    window.history.pushState({ kasflowView: viewKey }, '', '#' + viewKey);
+                }
+            } catch (e) {}
+        }
+
+        function isOverlayOpen() {
+            const inputModal = document.getElementById('input-modal');
+            const payModal = document.getElementById('pay-debt-modal');
+            const notifDrawer = document.getElementById('notif-drawer');
+            const sidebar = document.getElementById('app-sidebar');
+            const isSidebarOpen = window.innerWidth < 1024 && sidebar && !sidebar.classList.contains('-translate-x-full');
+            return (
+                (inputModal && !inputModal.classList.contains('hidden')) ||
+                (payModal && !payModal.classList.contains('hidden')) ||
+                (notifDrawer && !notifDrawer.classList.contains('hidden')) ||
+                isSidebarOpen
+            );
+        }
+
+        function closeAllOverlays() {
+            let closedSomething = false;
+            const inputModal = document.getElementById('input-modal');
+            if (inputModal && !inputModal.classList.contains('hidden')) {
+                stopCameraScanner();
+                inputModal.classList.add('hidden');
+                inputModal.classList.remove('flex');
+                closedSomething = true;
+            }
+            const payModal = document.getElementById('pay-debt-modal');
+            if (payModal && !payModal.classList.contains('hidden')) {
+                payModal.classList.add('hidden');
+                payModal.classList.remove('flex');
+                closedSomething = true;
+            }
+            const notifDrawer = document.getElementById('notif-drawer');
+            if (notifDrawer && !notifDrawer.classList.contains('hidden')) {
+                notifDrawer.classList.add('hidden');
+                notifDrawer.classList.remove('flex');
+                closedSomething = true;
+            }
+            const sidebar = document.getElementById('app-sidebar');
+            if (window.innerWidth < 1024 && sidebar && !sidebar.classList.contains('-translate-x-full')) {
+                sidebar.classList.add('-translate-x-full');
+                document.getElementById('sidebar-backdrop').classList.add('hidden');
+                closedSomething = true;
+            }
+            return closedSomething;
+        }
+
+        function handleHardwareBackNavigation() {
+            // 1. Jika ada Modal / Drawer / Sidebar terbuka -> tutup terlebih dahulu
+            if (closeAllOverlays()) {
+                pushNavHistory(currentActiveTab);
+                return true;
+            }
+
+            // 2. Jika berada di menu selain Dasbor Utama -> kembali ke Dasbor Utama
+            if (currentActiveTab !== 'dashboard') {
+                switchTab('dashboard', true);
+                pushNavHistory('dashboard');
+                return true;
+            }
+
+            // 3. Sudah berada di Dasbor Utama -> konfirmasi tekan 2x untuk keluar
+            const now = Date.now();
+            if (now - lastBackPressTime < 2200) {
+                try {
+                    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
+                        window.Capacitor.Plugins.App.exitApp();
+                    } else if (navigator.app && navigator.app.exitApp) {
+                        navigator.app.exitApp();
+                    }
+                } catch (e) {}
+                return false;
+            } else {
+                lastBackPressTime = now;
+                showToast('Tekan tombol kembali sekali lagi untuk keluar');
+                pushNavHistory('dashboard');
+                return true;
+            }
+        }
+
+        function setupMobileBackHandler() {
+            try {
+                window.history.replaceState({ kasflowView: 'dashboard' }, '', '#dashboard');
+                window.history.pushState({ kasflowView: 'dashboard' }, '', '#dashboard');
+            } catch (e) {}
+
+            // Tangani tombol Back browser / Android WebView standar
+            window.addEventListener('popstate', () => {
+                handleHardwareBackNavigation();
+            });
+
+            // Tangani event Capacitor App plugin (jika dibungkus Capacitor)
+            if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
+                try {
+                    window.Capacitor.Plugins.App.addListener('backButton', () => {
+                        handleHardwareBackNavigation();
+                    });
+                } catch (e) {}
+            }
+
+            // Tangani event Cordova backbutton (jika dibungkus Cordova)
+            document.addEventListener('backbutton', (e) => {
+                e.preventDefault();
+                handleHardwareBackNavigation();
+            }, false);
+        }
+
         function toggleSidebar() {
             const sb = document.getElementById('app-sidebar');
             const bd = document.getElementById('sidebar-backdrop');
             const isOpen = !sb.classList.contains('-translate-x-full');
             sb.classList.toggle('-translate-x-full', isOpen);
             bd.classList.toggle('hidden', isOpen);
+            if (!isOpen && window.innerWidth < 1024) {
+                pushNavHistory('sidebar');
+            }
         }
 
         function closeSidebarMobile() {
@@ -861,7 +979,8 @@
             }
         }
 
-        function switchTab(tabName) {
+        function switchTab(tabName, skipHistory = false) {
+            currentActiveTab = tabName;
             ['dashboard', 'cfmonthly', 'debts', 'transactions', 'settings'].forEach(v => {
                 const el = document.getElementById('view-' + v);
                 if (el) { el.classList.add('hidden'); el.classList.remove('animate-view-enter'); }
@@ -874,6 +993,10 @@
             document.querySelectorAll('.side-btn').forEach(btn => { btn.classList.remove('bg-brand-600/20', 'text-emerald-400', 'font-semibold'); btn.classList.add('text-slate-400'); });
             const sideBtn = document.getElementById('side-' + tabName);
             if (sideBtn) { sideBtn.classList.add('bg-brand-600/20', 'text-emerald-400', 'font-semibold'); sideBtn.classList.remove('text-slate-400'); }
+
+            if (!skipHistory) {
+                pushNavHistory(tabName);
+            }
         }
 
         function openTransactionsWithFilter(typeFilter) {
@@ -900,8 +1023,17 @@
             activeBtn.classList.remove('text-slate-400');
         }
 
-        function openNotifDrawer() { const d = document.getElementById('notif-drawer'); d.classList.remove('hidden'); d.classList.add('flex'); }
-        function closeNotifDrawer() { const d = document.getElementById('notif-drawer'); d.classList.add('hidden'); d.classList.remove('flex'); }
+        function openNotifDrawer() {
+            const d = document.getElementById('notif-drawer');
+            d.classList.remove('hidden');
+            d.classList.add('flex');
+            pushNavHistory('notif-drawer');
+        }
+        function closeNotifDrawer() {
+            const d = document.getElementById('notif-drawer');
+            d.classList.add('hidden');
+            d.classList.remove('flex');
+        }
 
         function saveWalletBalances() {
             appState.wallets.forEach(w => {
@@ -1007,6 +1139,7 @@
             toggleDebtFields();
             const modal = document.getElementById('input-modal');
             modal.classList.remove('hidden'); modal.classList.add('flex');
+            pushNavHistory('input-modal');
         }
 
         function openEditTxModal(txId) {
@@ -1367,6 +1500,7 @@
             populateWalletSelectElement(document.getElementById('pay-debt-wallet-select'), d.paidFromWalletId || appState.wallets[0].id);
             const modal = document.getElementById('pay-debt-modal');
             modal.classList.remove('hidden'); modal.classList.add('flex');
+            pushNavHistory('pay-debt-modal');
         }
 
         function closePayDebtModal() {
@@ -1794,6 +1928,7 @@ function readCategories(ss) {
         }
 
         window.addEventListener('DOMContentLoaded', () => {
+            setupMobileBackHandler();
             if ('serviceWorker' in navigator) {
                 navigator.serviceWorker.register('./sw.js').catch(() => {});
             }
