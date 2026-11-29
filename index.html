@@ -76,6 +76,12 @@
         .stat-card-interactive:hover { transform: translateY(-2px); box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.5); }
         .stat-card-interactive:hover::after { left: 160%; }
         .stat-card-interactive:active { transform: scale(0.97); }
+
+        /* Smooth interactive swipe surface untuk layar Dasbor */
+        #view-dashboard {
+            touch-action: pan-y;
+            will-change: transform, opacity;
+        }
     </style>
 </head>
 <body class="font-sans antialiased min-h-screen flex flex-col pb-20 lg:pb-6">
@@ -148,7 +154,7 @@
         </aside>
 
         <!-- Konten Utama -->
-        <main class="flex-1 min-w-0 space-y-3">
+        <main class="flex-1 min-w-0 space-y-3 overflow-x-clip">
             <nav class="grid grid-cols-4 gap-1 bg-darkcard p-1 rounded-xl border border-darkborder text-[10px] font-semibold">
                 <button onclick="switchTab('dashboard')" id="tab-dashboard" class="tab-btn py-1.5 px-1.5 rounded-lg bg-brand-600 text-white transition">Dasbor</button>
                 <button onclick="switchTab('cfmonthly')" id="tab-cfmonthly" class="tab-btn py-1.5 px-1.5 rounded-lg text-slate-400 hover:text-white transition">Tagihan</button>
@@ -156,7 +162,7 @@
                 <button onclick="switchTab('transactions')" id="tab-transactions" class="tab-btn py-1.5 px-1.5 rounded-lg text-slate-400 hover:text-white transition">Transaksi</button>
             </nav>
 
-            <!-- VIEW 1: DASBOR UTAMA -->
+            <!-- VIEW 1: DASBOR UTAMA (SWIPE AKTIF HANYA DI SINI) -->
             <div id="view-dashboard" class="space-y-3 animate-view-enter">
                 <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
                     <div onclick="openTransactionsWithFilter('all')" role="button" tabindex="0" class="stat-card-interactive bg-darkcard hover:bg-darkinput/80 cursor-pointer rounded-xl p-2.5 border border-darkborder hover:border-emerald-500/50 group">
@@ -1007,6 +1013,118 @@
                 handleHardwareBackNavigation();
             }, false);
         }
+
+        // === SMOOTH SWIPE KHUSUS LAYAR DASBOR (INTERAKTIF MENGIKUTI JARI) ===
+        function setupSmoothDashboardSwipe() {
+            const dashEl = document.getElementById('view-dashboard');
+            if (!dashEl) return;
+
+            let startX = 0;
+            let startY = 0;
+            let currentDx = 0;
+            let isSwiping = false;
+            let isHorizontalLock = null;
+
+            function isInteractiveTarget(target) {
+                if (!target || !target.closest) return false;
+                return Boolean(target.closest('input, select, textarea, button, a, label, canvas, svg, [data-no-swipe="true"]'));
+            }
+
+            function resetDashTransform(animateBack = true) {
+                if (!dashEl) return;
+                if (animateBack) {
+                    dashEl.style.transition = 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease';
+                } else {
+                    dashEl.style.transition = 'none';
+                }
+                dashEl.style.transform = 'translate3d(0, 0, 0)';
+                dashEl.style.opacity = '1';
+                if (animateBack) {
+                    setTimeout(() => {
+                        if (dashEl) dashEl.style.transition = '';
+                    }, 300);
+                }
+            }
+
+            dashEl.addEventListener('touchstart', (e) => {
+                if (currentActiveTab !== 'dashboard') return;
+                if (isOverlayOpen()) return;
+                if (!e.touches || e.touches.length !== 1) return;
+                if (isInteractiveTarget(e.target)) return;
+
+                startX = e.touches[0].clientX;
+                startY = e.touches[0].clientY;
+                currentDx = 0;
+                isSwiping = true;
+                isHorizontalLock = null;
+                dashEl.style.transition = 'none';
+            }, { passive: true });
+
+            dashEl.addEventListener('touchmove', (e) => {
+                if (!isSwiping || currentActiveTab !== 'dashboard') return;
+                if (!e.touches || e.touches.length !== 1) return;
+
+                const dx = e.touches[0].clientX - startX;
+                const dy = e.touches[0].clientY - startY;
+
+                if (isHorizontalLock === null) {
+                    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+                    isHorizontalLock = Math.abs(dx) > Math.abs(dy) * 1.15;
+                }
+
+                if (!isHorizontalLock) {
+                    isSwiping = false;
+                    resetDashTransform(false);
+                    return;
+                }
+
+                currentDx = dx;
+                const screenWidth = Math.max(window.innerWidth, 320);
+                // Redam tarikan jari agar terasa kenyal & halus (rubber-band feel)
+                const dampedX = dx * 0.48;
+                const progress = Math.min(Math.abs(dx) / (screenWidth * 0.65), 1);
+                const opacity = 1 - progress * 0.32;
+
+                dashEl.style.transform = `translate3d(${dampedX.toFixed(1)}px, 0, 0)`;
+                dashEl.style.opacity = opacity.toFixed(3);
+            }, { passive: true });
+
+            dashEl.addEventListener('touchend', () => {
+                if (!isSwiping) return;
+                isSwiping = false;
+
+                if (currentActiveTab !== 'dashboard' || !isHorizontalLock) {
+                    resetDashTransform(true);
+                    return;
+                }
+
+                const threshold = Math.min(80, window.innerWidth * 0.2);
+                if (Math.abs(currentDx) >= threshold) {
+                    const goingLeft = currentDx < 0;
+                    const exitOffset = goingLeft ? -Math.min(window.innerWidth * 0.38, 150) : Math.min(window.innerWidth * 0.38, 150);
+                    dashEl.style.transition = 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease';
+                    dashEl.style.transform = `translate3d(${exitOffset}px, 0, 0)`;
+                    dashEl.style.opacity = '0';
+
+                    setTimeout(() => {
+                        resetDashTransform(false);
+                        // Geser ke kiri -> tab sebelah kanan Dasbor ('cfmonthly' / Tagihan)
+                        // Geser ke kanan -> tab ujung kanan ('transactions' / Transaksi)
+                        const targetTab = goingLeft ? 'cfmonthly' : 'transactions';
+                        switchTab(targetTab);
+                    }, 185);
+                } else {
+                    resetDashTransform(true);
+                }
+            }, { passive: true });
+
+            dashEl.addEventListener('touchcancel', () => {
+                isSwiping = false;
+                isHorizontalLock = null;
+                resetDashTransform(true);
+            }, { passive: true });
+        }
+
         function toggleSidebar() {
             const sb = document.getElementById('app-sidebar');
             const bd = document.getElementById('sidebar-backdrop');
@@ -1029,7 +1147,13 @@
             currentActiveTab = tabName;
             ['dashboard', 'cfmonthly', 'debts', 'transactions', 'settings'].forEach(v => {
                 const el = document.getElementById('view-' + v);
-                if (el) { el.classList.add('hidden'); el.classList.remove('animate-view-enter'); }
+                if (el) {
+                    el.classList.add('hidden');
+                    el.classList.remove('animate-view-enter');
+                    el.style.transform = '';
+                    el.style.opacity = '';
+                    el.style.transition = '';
+                }
             });
             const activeView = document.getElementById('view-' + tabName);
             if (activeView) { activeView.classList.remove('hidden'); void activeView.offsetWidth; activeView.classList.add('animate-view-enter'); }
@@ -1905,39 +2029,39 @@ function readCategories(ss) {
             }
 
             const renderUpcomingItem = (d, idx = 0) => {
-    const labelName = escapeHtml(d.displayName || d.name || d.title || 'Item Tanpa Nama');
-    const urgent = d.daysLeft <= 5;
-    const badgeColor = d.daysLeft < 0
-        ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
-        : urgent
-            ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-            : 'bg-sky-500/15 text-sky-300 border-sky-500/30';
-    const dayLabel = !d.dueDate
-        ? 'Tanpa tanggal'
-        : (d.daysLeft < 0 ? `Telat ${Math.abs(d.daysLeft)} hr` : d.daysLeft === 0 ? 'Hari ini' : `${d.daysLeft} hari lagi`);
+                const labelName = escapeHtml(d.displayName || d.name || d.title || 'Item Tanpa Nama');
+                const urgent = d.daysLeft <= 5;
+                const badgeColor = d.daysLeft < 0
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
+                    : urgent
+                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                        : 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+                const dayLabel = !d.dueDate
+                    ? 'Tanpa tanggal'
+                    : (d.daysLeft < 0 ? `Telat ${Math.abs(d.daysLeft)} hr` : d.daysLeft === 0 ? 'Hari ini' : `${d.daysLeft} hari lagi`);
 
-    const actionButtons = d.kind === 'tx'
-        ? `<button onclick="openEditTxModal('${d.id}')" class="p-1.5 rounded bg-darkbg border border-darkborder text-slate-300 hover:text-amber-300 text-[10px]" title="Edit Transaksi"><i class="fa-solid fa-pen"></i></button>
-           <button onclick="toggleTxPaid('${d.id}')" class="px-2 py-1 rounded bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white text-[10px] font-semibold transition">Lunasi</button>`
-        : `<button onclick="openEditDebtModal('${d.id}')" class="p-1.5 rounded bg-darkbg border border-darkborder text-slate-300 hover:text-amber-300 text-[10px]" title="Edit Tagihan"><i class="fa-solid fa-pen"></i></button>
-           <button onclick="openPayDebtModal('${d.id}')" class="px-2 py-1 rounded bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white text-[10px] font-semibold transition">Lunasi</button>`;
+                const actionButtons = d.kind === 'tx'
+                    ? `<button onclick="openEditTxModal('${d.id}')" class="p-1.5 rounded bg-darkbg border border-darkborder text-slate-300 hover:text-amber-300 text-[10px]" title="Edit Transaksi"><i class="fa-solid fa-pen"></i></button>
+                       <button onclick="toggleTxPaid('${d.id}')" class="px-2 py-1 rounded bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white text-[10px] font-semibold transition">Lunasi</button>`
+                    : `<button onclick="openEditDebtModal('${d.id}')" class="p-1.5 rounded bg-darkbg border border-darkborder text-slate-300 hover:text-amber-300 text-[10px]" title="Edit Tagihan"><i class="fa-solid fa-pen"></i></button>
+                       <button onclick="openPayDebtModal('${d.id}')" class="px-2 py-1 rounded bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white text-[10px] font-semibold transition">Lunasi</button>`;
 
-    return `
-        <div style="animation-delay: ${Math.min(idx * 45, 300)}ms" class="animate-list-item flex flex-col gap-2 bg-darkinput/70 rounded-lg px-2.5 py-2 border border-darkborder">
-            <div class="flex items-start justify-between gap-2">
-                <p class="text-xs font-semibold text-white break-words leading-snug">${labelName}</p>
-                <span class="text-[9px] px-1.5 py-0.5 rounded border ${badgeColor} shrink-0">${dayLabel}</span>
-            </div>
-            <div class="flex items-center justify-between gap-2 pt-0.5 border-t border-darkborder/50">
-                <p class="text-[10px] text-slate-400 leading-tight">Tempo: ${formatDateId(d.dueDate)} • ${escapeHtml(d.categoryLabel || (d.category === 'running' ? 'Berjalan' : 'Jangka Pendek'))}</p>
-                <div class="flex items-center gap-1.5 shrink-0">
-                    <span class="text-xs font-bold text-white">${formatRp(d.amount)}</span>
-                    ${actionButtons}
-                </div>
-            </div>
-        </div>
-    `;
-};
+                return `
+                    <div style="animation-delay: ${Math.min(idx * 45, 300)}ms" class="animate-list-item flex flex-col gap-2 bg-darkinput/70 rounded-lg px-2.5 py-2 border border-darkborder">
+                        <div class="flex items-start justify-between gap-2">
+                            <p class="text-xs font-semibold text-white break-words leading-snug">${labelName}</p>
+                            <span class="text-[9px] px-1.5 py-0.5 rounded border ${badgeColor} shrink-0">${dayLabel}</span>
+                        </div>
+                        <div class="flex items-center justify-between gap-2 pt-0.5 border-t border-darkborder/50">
+                            <p class="text-[10px] text-slate-400 leading-tight">Tempo: ${formatDateId(d.dueDate)} • ${escapeHtml(d.categoryLabel || (d.category === 'running' ? 'Berjalan' : 'Jangka Pendek'))}</p>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <span class="text-xs font-bold text-white">${formatRp(d.amount)}</span>
+                                ${actionButtons}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            };
 
             document.getElementById('dashboard-upcoming-list').innerHTML = upcomingDebts.length
                 ? upcomingDebts.slice(0, 4).map((d, i) => renderUpcomingItem(d, i)).join('')
@@ -2020,6 +2144,7 @@ function readCategories(ss) {
 
         window.addEventListener('DOMContentLoaded', () => {
             setupMobileBackHandler();
+            setupSmoothDashboardSwipe();
             if ('serviceWorker' in navigator) {
                 navigator.serviceWorker.register('./sw.js').catch(() => {});
             }
