@@ -623,6 +623,50 @@
             return d.toISOString().split('T')[0];
         }
 
+        function normalizeIsoDate(val) {
+            if (!val) return '';
+            if (val instanceof Date && !isNaN(val.getTime())) {
+                const y = val.getFullYear();
+                const m = String(val.getMonth() + 1).padStart(2, '0');
+                const d = String(val.getDate()).padStart(2, '0');
+                return `${y}-${m}-${d}`;
+            }
+            const str = String(val).trim();
+            if (!str) return '';
+
+            const iso = str.match(/^(\d{4}-\d{2}-\d{2})/);
+            if (iso) return iso[1];
+
+            const idFmt = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+            if (idFmt) return `${idFmt[3]}-${idFmt[2].padStart(2, '0')}-${idFmt[1].padStart(2, '0')}`;
+
+            const months = {
+                jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+                jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12'
+            };
+            const eng = str.match(/(?:[A-Za-z]{3,9}\s+)?([A-Za-z]{3})[a-z]*\s+(\d{1,2})(?:,?\s*(\d{4}))?/i);
+            if (eng && months[eng[1].toLowerCase().slice(0, 3)]) {
+                const mm = months[eng[1].toLowerCase().slice(0, 3)];
+                const dd = eng[2].padStart(2, '0');
+                const now = new Date();
+                let yyyy = eng[3] ? eng[3] : String(now.getFullYear());
+                if (!eng[3] && Number(mm) < now.getMonth() + 1 && (now.getMonth() + 1 - Number(mm)) > 6) {
+                    yyyy = String(now.getFullYear() + 1);
+                }
+                return `${yyyy}-${mm}-${dd}`;
+            }
+
+            const parsed = new Date(str);
+            if (!isNaN(parsed.getTime())) {
+                const y = parsed.getFullYear();
+                const m = String(parsed.getMonth() + 1).padStart(2, '0');
+                const d = String(parsed.getDate()).padStart(2, '0');
+                return `${y}-${m}-${d}`;
+            }
+
+            return '';
+        }
+
         const defaultData = {
             sheetUrl: '',
             autoSync: true,
@@ -664,11 +708,15 @@
                     parsed.wallets = parsed.wallets.map((w, idx) => ({ id: String(w.id || ('w_' + (idx + 1))), name: String(w.name || 'Dompet'), balance: Number(w.balance) || 0 }));
                     parsed.transactions = Array.isArray(parsed.transactions) ? parsed.transactions.map(t => ({
                         ...t, amount: Math.max(0, Number(t.amount) || 0), paid: Boolean(t.paid),
+                        date: normalizeIsoDate(t.date) || String(t.date || ''),
                         type: t.type === 'income' ? 'income' : 'expense', isDebtPayment: Boolean(t.isDebtPayment),
                         linkedDebtId: t.linkedDebtId ? String(t.linkedDebtId) : ''
                     })) : [];
                     parsed.debts = Array.isArray(parsed.debts) ? parsed.debts.map(d => ({
-                        ...d, amount: Math.max(0, Number(d.amount) || 0), remainingMonths: Math.max(0, Number(d.remainingMonths) || 0),
+                        ...d,
+                        category: String(d.category || 'running').trim().toLowerCase(),
+                        dueDate: normalizeIsoDate(d.dueDate),
+                        amount: Math.max(0, Number(d.amount) || 0), remainingMonths: Math.max(0, Number(d.remainingMonths) || 0),
                         paid: Boolean(d.paid), linkedTxId: d.linkedTxId ? String(d.linkedTxId) : '',
                         paidFromWalletId: d.paidFromWalletId ? String(d.paidFromWalletId) : '',
                         paidAmount: d.paidAmount !== undefined && d.paidAmount !== null && d.paidAmount !== '' ? Math.max(0, Number(d.paidAmount) || 0) : 0
@@ -824,14 +872,20 @@
         }
 
         function getDaysUntil(dateStr) {
-            if (!dateStr) return 999;
+            const iso = normalizeIsoDate(dateStr);
+            if (!iso) return 999;
             const today = new Date(); today.setHours(0, 0, 0, 0);
-            return Math.ceil((new Date(dateStr + 'T00:00:00') - today) / (1000 * 60 * 60 * 24));
+            const target = new Date(iso + 'T00:00:00');
+            if (isNaN(target.getTime())) return 999;
+            return Math.ceil((target - today) / (1000 * 60 * 60 * 24));
         }
 
         function formatDateId(dateStr) {
-            if (!dateStr) return 'Belum ditentukan';
-            return new Date(dateStr + 'T00:00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+            const iso = normalizeIsoDate(dateStr);
+            if (!iso) return 'Belum ditentukan';
+            const target = new Date(iso + 'T00:00:00');
+            if (isNaN(target.getTime())) return String(dateStr);
+            return target.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
         }
 
         function showToast(msg) {
@@ -848,7 +902,6 @@
             return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
 
-        // --- MANAJEMEN RIWAYAT NAVIGASI & TOMBOL BACK HP ---
         function pushNavHistory(viewKey) {
             try {
                 if (!window.history.state || window.history.state.kasflowView !== viewKey) {
@@ -902,20 +955,17 @@
         }
 
         function handleHardwareBackNavigation() {
-            // 1. Jika ada Modal / Drawer / Sidebar terbuka -> tutup terlebih dahulu
             if (closeAllOverlays()) {
                 pushNavHistory(currentActiveTab);
                 return true;
             }
 
-            // 2. Jika berada di menu selain Dasbor Utama -> kembali ke Dasbor Utama
             if (currentActiveTab !== 'dashboard') {
                 switchTab('dashboard', true);
                 pushNavHistory('dashboard');
                 return true;
             }
 
-            // 3. Sudah berada di Dasbor Utama -> konfirmasi tekan 2x untuk keluar
             const now = Date.now();
             if (now - lastBackPressTime < 2200) {
                 try {
@@ -940,12 +990,10 @@
                 window.history.pushState({ kasflowView: 'dashboard' }, '', '#dashboard');
             } catch (e) {}
 
-            // Tangani tombol Back browser / Android WebView standar
             window.addEventListener('popstate', () => {
                 handleHardwareBackNavigation();
             });
 
-            // Tangani event Capacitor App plugin (jika dibungkus Capacitor)
             if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
                 try {
                     window.Capacitor.Plugins.App.addListener('backButton', () => {
@@ -954,7 +1002,6 @@
                 } catch (e) {}
             }
 
-            // Tangani event Cordova backbutton (jika dibungkus Cordova)
             document.addEventListener('backbutton', (e) => {
                 e.preventDefault();
                 handleHardwareBackNavigation();
@@ -1154,7 +1201,7 @@
             document.getElementById('tx-paid').value = tx.paid ? 'true' : 'false';
             document.getElementById('tx-title').value = tx.title;
             document.getElementById('tx-amount').value = tx.amount;
-            document.getElementById('tx-date').value = tx.date;
+            document.getElementById('tx-date').value = normalizeIsoDate(tx.date) || tx.date;
             document.getElementById('tx-wallet').value = tx.walletId;
             if (!appState.categories.includes(tx.category)) appState.categories.push(tx.category);
             renderCategorySelectOptions(tx.category);
@@ -1171,7 +1218,7 @@
             document.getElementById('debt-category-type').value = d.category;
             document.getElementById('debt-name').value = d.name;
             document.getElementById('debt-amount').value = d.amount;
-            document.getElementById('debt-due').value = d.dueDate || '';
+            document.getElementById('debt-due').value = normalizeIsoDate(d.dueDate);
             document.getElementById('debt-tenor').value = d.remainingMonths || 1;
             document.getElementById('debt-paid').value = d.paid ? 'true' : 'false';
             toggleDebtPaymentWalletRow(d.paidFromWalletId || appState.wallets[0].id);
@@ -1407,7 +1454,7 @@
             const title = document.getElementById('tx-title').value.trim();
             const amount = Number(document.getElementById('tx-amount').value);
             const category = document.getElementById('tx-category').value;
-            const date = document.getElementById('tx-date').value;
+            const date = normalizeIsoDate(document.getElementById('tx-date').value) || document.getElementById('tx-date').value;
             const walletId = document.getElementById('tx-wallet').value;
             if (!title || amount <= 0) return;
 
@@ -1462,7 +1509,7 @@
             const category = document.getElementById('debt-category-type').value;
             const name = document.getElementById('debt-name').value.trim();
             const amount = Math.max(0, Number(document.getElementById('debt-amount').value) || 0);
-            const dueDate = category === 'deferred' ? '' : document.getElementById('debt-due').value;
+            const dueDate = category === 'deferred' ? '' : (normalizeIsoDate(document.getElementById('debt-due').value) || document.getElementById('debt-due').value);
             const remainingMonths = category === 'deferred' ? 0 : (Math.max(1, Number(document.getElementById('debt-tenor').value) || 1));
             const targetPaid = document.getElementById('debt-paid').value === 'true';
             const selectedWalletId = ensureWalletExists(document.getElementById('debt-payment-wallet').value);
@@ -1655,8 +1702,26 @@ function writeSheet(ss, name, headers, rows) {
 
 function formatSheetDate(val) {
   if (!val) return '';
-  if (val instanceof Date && !isNaN(val.getTime())) return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
-  return String(val).slice(0, 10);
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    const tz = Session.getScriptTimeZone() || 'Asia/Jakarta';
+    return Utilities.formatDate(val, tz, 'yyyy-MM-dd');
+  }
+  const str = String(val).trim();
+  const iso = str.match(/^(\\d{4}-\\d{2}-\\d{2})/);
+  if (iso) return iso[1];
+  const months = {
+    jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+    jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12'
+  };
+  const eng = str.match(/(?:[A-Za-z]{3,9}\\s+)?([A-Za-z]{3})[a-z]*\\s+(\\d{1,2})(?:,?\\s*(\\d{4}))?/i);
+  if (eng && months[eng[1].toLowerCase().slice(0, 3)]) {
+    const mm = months[eng[1].toLowerCase().slice(0, 3)];
+    const dd = eng[2].padStart(2, '0');
+    const tz = Session.getScriptTimeZone() || 'Asia/Jakarta';
+    const yyyy = eng[3] || Utilities.formatDate(new Date(), tz, 'yyyy');
+    return yyyy + '-' + mm + '-' + dd;
+  }
+  return str.slice(0, 10);
 }
 
 function readWallets(ss) {
@@ -1685,7 +1750,7 @@ function readDebts(ss) {
   const lastCol = Math.min(s.getLastColumn(), 10);
   return s.getRange(2, 1, s.getLastRow() - 1, lastCol).getValues().filter(r => r[0] || r[2])
     .map((r, idx) => ({
-      id: String(r[0] || ('d_' + (idx + 1))), category: String(r[1] || 'running'), name: String(r[2] || ''),
+      id: String(r[0] || ('d_' + (idx + 1))), category: String(r[1] || 'running').trim().toLowerCase(), name: String(r[2] || ''),
       amount: Number(r[3]) || 0, dueDate: formatSheetDate(r[4]), remainingMonths: Number(r[5]) || 0,
       paid: String(r[6] || '').toUpperCase() === 'YA', linkedTxId: String(r[7] || ''),
       paidFromWalletId: String(r[8] || ''), paidAmount: Number(r[9]) || 0
@@ -1711,8 +1776,19 @@ function readCategories(ss) {
                 const res = await fetch(appState.sheetUrl);
                 const data = await res.json();
                 if (Array.isArray(data.wallets) && data.wallets.length > 0) appState.wallets = data.wallets;
-                if (Array.isArray(data.transactions)) appState.transactions = data.transactions;
-                if (Array.isArray(data.debts) && data.debts.length > 0) appState.debts = data.debts;
+                if (Array.isArray(data.transactions)) {
+                    appState.transactions = data.transactions.map(t => ({
+                        ...t,
+                        date: normalizeIsoDate(t.date) || String(t.date || '')
+                    }));
+                }
+                if (Array.isArray(data.debts) && data.debts.length > 0) {
+                    appState.debts = data.debts.map(d => ({
+                        ...d,
+                        category: String(d.category || 'running').trim().toLowerCase(),
+                        dueDate: normalizeIsoDate(d.dueDate)
+                    }));
+                }
                 if (Array.isArray(data.categories) && data.categories.length > 0) appState.categories = data.categories;
                 saveState(true);
                 const nowStr = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
@@ -1811,9 +1887,12 @@ function readCategories(ss) {
             if (autoSyncCb) autoSyncCb.checked = appState.autoSync !== false;
 
             const upcomingDebts = appState.debts
-                .filter(d => !d.paid && (d.category === 'running' || d.category === 'short') && d.dueDate)
-                .map(d => ({ ...d, daysLeft: getDaysUntil(d.dueDate) }))
-                .filter(d => d.daysLeft <= 30)
+                .filter(d => !d.paid && (d.category === 'running' || d.category === 'short'))
+                .map(d => {
+                    const cleanDate = normalizeIsoDate(d.dueDate);
+                    return { ...d, dueDate: cleanDate, daysLeft: getDaysUntil(cleanDate) };
+                })
+                .filter(d => !d.dueDate || d.daysLeft <= 30)
                 .sort((a, b) => a.daysLeft - b.daysLeft);
 
             const badge = document.getElementById('notif-badge');
@@ -1829,7 +1908,7 @@ function readCategories(ss) {
             const renderUpcomingItem = (d, idx = 0) => {
                 const urgent = d.daysLeft <= 5;
                 const badgeColor = d.daysLeft < 0 ? 'bg-rose-500/20 text-rose-300 border-rose-500/30' : urgent ? 'bg-amber-500/20 text-amber-300 border-amber-500/30' : 'bg-sky-500/15 text-sky-300 border-sky-500/30';
-                const dayLabel = d.daysLeft < 0 ? `Telat ${Math.abs(d.daysLeft)} hr` : d.daysLeft === 0 ? 'Hari ini' : `${d.daysLeft} hari lagi`;
+                const dayLabel = !d.dueDate ? 'Tanpa tanggal' : (d.daysLeft < 0 ? `Telat ${Math.abs(d.daysLeft)} hr` : d.daysLeft === 0 ? 'Hari ini' : `${d.daysLeft} hari lagi`);
                 return `
                     <div style="animation-delay: ${Math.min(idx * 45, 300)}ms" class="animate-list-item flex items-center justify-between gap-2 bg-darkinput/70 rounded-lg px-2.5 py-2 border border-darkborder">
                         <div class="min-w-0">
@@ -1939,6 +2018,6 @@ function readCategories(ss) {
                 setHeaderSyncIndicator('ok');
             }
         });
-    </script>
+</script>
 </body>
 </html>
